@@ -3,6 +3,7 @@ import { Check, Instagram, MessageCircle } from "lucide-react";
 import { useCart } from "@/lib/cart";
 import { useDepartment } from "@/lib/department";
 import { useAdminStore } from "@/lib/admin-store";
+import { SnowMound } from "@/components/ChristmasSnow";
 
 export function Footer() {
   const { abrirCarrito } = useCart();
@@ -15,7 +16,11 @@ export function Footer() {
   const whatsappNum = ajustesPago?.whatsapp?.numero || "584120000000";
 
   return (
-    <footer className="mt-20 bg-primary text-primary-foreground">
+    <footer className="relative mt-20 bg-primary text-primary-foreground">
+      {/* Montoncitos de nieve acumulada sobre el borde superior del footer */}
+      <SnowMound className="absolute -top-5 left-6 sm:left-16 h-7 w-24" />
+      <SnowMound className="hidden sm:block absolute -top-6 left-1/2 -translate-x-1/2 h-8 w-28" />
+      <SnowMound className="absolute -top-5 right-6 sm:right-20 h-7 w-24" />
       <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 md:grid-cols-3">
         <div>
           <div className="flex items-center gap-1.5">

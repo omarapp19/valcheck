@@ -21,6 +21,7 @@ import { DepartmentProvider } from "@/lib/department";
 import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import { CartSidebar } from "@/components/CartSidebar";
+import { ChristmasSnow } from "@/components/ChristmasSnow";
 
 function NotFoundComponent() {
   return (
@@ -144,6 +145,7 @@ function RootComponent() {
                 {!isHome && <Footer />}
               </div>
               <CartSidebar />
+              <ChristmasSnow />
               <Toaster />
             </CartProvider>
           </DepartmentProvider>

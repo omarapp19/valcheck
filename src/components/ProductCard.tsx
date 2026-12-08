@@ -4,18 +4,23 @@ import { Plus, Check } from "lucide-react";
 import { formatUSD, formatVES, type Producto } from "@/lib/products";
 import { useCart } from "@/lib/cart";
 import { useAdminStore } from "@/lib/admin-store";
+import { SnowMound } from "@/components/ChristmasSnow";
 
-export function ProductCard({ producto }: { producto: Producto }) {
+export function ProductCard({ producto, conNieve = false }: { producto: Producto; conNieve?: boolean }) {
   const { agregar } = useCart();
   const { tasaBCV } = useAdminStore();
   const [agregadoReciente, setAgregadoReciente] = useState(false);
   const agotado = (producto.stock ?? 10) <= 0;
 
   return (
-    <div className="group overflow-hidden rounded-2xl border border-border bg-card shadow-xs transition-all duration-300 hover:shadow-md hover:border-primary/40 flex flex-col justify-between">
-      <div>
-        <div className="relative aspect-square overflow-hidden bg-brand-beige">
-          <Link
+    <div className="group relative flex flex-col">
+      {conNieve && (
+        <SnowMound className="absolute -top-3.5 right-3 z-20 h-6 w-20 sm:h-7 sm:w-24" />
+      )}
+      <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs transition-all duration-300 hover:shadow-md hover:border-primary/40 flex-1 flex flex-col justify-between">
+        <div>
+          <div className="relative aspect-square overflow-hidden bg-brand-beige">
+            <Link
             to="/producto/$id"
             params={{ id: producto.id }}
             className="block size-full"
@@ -103,6 +108,7 @@ export function ProductCard({ producto }: { producto: Producto }) {
             )}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

@@ -13,6 +13,7 @@ import { useState } from "react";
 import { useCart } from "@/lib/cart";
 import { useAuth } from "@/lib/auth";
 import { DepartmentSwitcher } from "@/components/DepartmentSwitcher";
+import { SnowCap } from "@/components/ChristmasSnow";
 
 import { useDepartment } from "@/lib/department";
 
@@ -45,6 +46,7 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-background/90 backdrop-blur">
+      <SnowCap className="absolute inset-x-0 top-0 h-2 w-full opacity-90" />
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-3 sm:px-4">
         <Link
           to={homeUrl}

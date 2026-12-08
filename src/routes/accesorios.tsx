@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { DepartmentHome } from "@/components/DepartmentHome";
+import { AccesoriosCollectionModal } from "@/components/AccesoriosCollectionModal";
 
 export const Route = createFileRoute("/accesorios")({
   head: () => ({
@@ -21,5 +22,10 @@ export const Route = createFileRoute("/accesorios")({
 });
 
 function AccesoriosPage() {
-  return <DepartmentHome departamento="accesorios" />;
+  return (
+    <>
+      <DepartmentHome departamento="accesorios" />
+      <AccesoriosCollectionModal />
+    </>
+  );
 }

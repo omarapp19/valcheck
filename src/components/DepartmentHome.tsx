@@ -12,6 +12,7 @@ import { ProductCard } from "@/components/ProductCard";
 import { useDepartment } from "@/lib/department";
 import { useAdminStore } from "@/lib/admin-store";
 import { useEffect, useMemo } from "react";
+import { SnowCap, SnowMound } from "@/components/ChristmasSnow";
 
 const MAKEUP_HERO_IMG =
   "https://images.unsplash.com/photo-1522335789203-aabd1fc54bc9?auto=format&fit=crop&q=80&w=1600";
@@ -89,7 +90,9 @@ export function DepartmentHome({ departamento }: DepartmentHomeProps) {
           </div>
 
           <div className="relative mt-2 sm:mt-0">
-            <div className="overflow-hidden rounded-[2rem] sm:rounded-[2.5rem] border-3 sm:border-4 border-primary shadow-2xl">
+            <SnowMound className="absolute -top-4 right-8 z-20 h-7 w-24" />
+            <div className="relative overflow-hidden rounded-[2rem] sm:rounded-[2.5rem] border-3 sm:border-4 border-primary shadow-2xl">
+              <SnowCap className="absolute inset-x-0 top-0 z-10 h-4 w-full opacity-95" />
               <img
                 src={isMaquillaje ? MAKEUP_HERO_IMG : heroImg}
                 alt={isMaquillaje ? "Colección de maquillaje ValCheck" : "Colección de accesorios ValCheck"}
@@ -127,12 +130,15 @@ export function DepartmentHome({ departamento }: DepartmentHomeProps) {
         </div>
 
         <div className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-3 sm:grid-cols-3 md:grid-cols-5">
-          {categoriasActivas.map((cat) => (
+          {categoriasActivas.map((cat, idx) => (
             <Link
               key={cat}
               to="/tienda"
-              className="group rounded-2xl border-2 border-primary bg-card p-3.5 sm:p-5 text-center transition-all hover:bg-brand-yellow/30 hover:scale-[1.02] shadow-xs flex flex-col justify-between"
+              className="relative group rounded-2xl border-2 border-primary bg-card p-3.5 sm:p-5 text-center transition-all hover:bg-brand-yellow/30 hover:scale-[1.02] shadow-xs flex flex-col justify-between"
             >
+              {idx % 2 === 0 && (
+                <SnowMound className="absolute -top-3.5 left-4 z-10 h-5 w-16" />
+              )}
               <div className="py-1 sm:py-2">
                 <span className="font-display text-sm sm:text-base md:text-lg font-bold block text-foreground leading-snug">
                   {cat}
@@ -171,8 +177,8 @@ export function DepartmentHome({ departamento }: DepartmentHomeProps) {
         </div>
 
         <div className="mt-6 grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-4 md:gap-6 w-full min-w-0">
-          {destacados.map((p) => (
-            <ProductCard key={p.id} producto={p} />
+          {destacados.map((p, idx) => (
+            <ProductCard key={p.id} producto={p} conNieve={idx === 0 || idx === 2} />
           ))}
         </div>
       </section>

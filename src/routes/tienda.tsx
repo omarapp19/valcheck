@@ -243,8 +243,8 @@ function Tienda() {
       {/* 5. Listado de Productos o Estado Vacío */}
       {visibles.length > 0 ? (
         <div className="mt-5 sm:mt-8 grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 md:gap-6 w-full min-w-0">
-          {visibles.map((p) => (
-            <ProductCard key={p.id} producto={p} />
+          {visibles.map((p, idx) => (
+            <ProductCard key={p.id} producto={p} conNieve={idx === 0 || idx === 3} />
           ))}
         </div>
       ) : (
