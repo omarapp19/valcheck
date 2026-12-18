@@ -1,34 +1,15 @@
 import { useState } from "react";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ArrowLeft, BadgeCheck, ShoppingBag, AlertTriangle, EyeOff, Check } from "lucide-react";
-import { formatUSD, formatVES, isProductoDisponible, productos } from "@/lib/products";
+import { formatUSD, formatVES, isProductoDisponible } from "@/lib/products";
 import { useCart } from "@/lib/cart";
-import { useAdminStore } from "@/lib/admin-store";
+import { fetchProductoById, useAdminStore } from "@/lib/admin-store";
 import { ProductCard } from "@/components/ProductCard";
 
 
 export const Route = createFileRoute("/producto/$id")({
-  loader: ({ params }) => {
-    let catalogo = productos;
-    let tienePersistencia = false;
-    let deletedIds = new Set<string>();
-    if (typeof window !== "undefined") {
-      try {
-        const rawDel = localStorage.getItem("valcheck_deleted_product_ids_v2");
-        if (rawDel) deletedIds = new Set(JSON.parse(rawDel));
-        const raw = localStorage.getItem("valcheck_catalog_products_v4") || localStorage.getItem("valcheck_catalog_products");
-        if (raw) {
-          catalogo = JSON.parse(raw);
-          tienePersistencia = true;
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    if (deletedIds.has(params.id)) {
-      throw notFound();
-    }
-    const producto = catalogo.find((p) => p.id === params.id && !deletedIds.has(p.id)) ?? (!tienePersistencia ? productos.find((p) => p.id === params.id && !deletedIds.has(p.id)) : undefined);
+  loader: async ({ params }) => {
+    const producto = await fetchProductoById(params.id);
     if (!producto) throw notFound();
     return { producto };
   },
@@ -51,7 +32,10 @@ function ProductoPage() {
   const [agregadoReciente, setAgregadoReciente] = useState(false);
   const { productos: adminProductos, tasaBCV } = useAdminStore();
 
-  const producto = adminProductos.find((p) => p.id === initialProducto.id) ?? initialProducto;
+  const adminMatch = adminProductos.find((p) => p.id === initialProducto.id);
+  const producto = adminMatch
+    ? { ...initialProducto, ...adminMatch, imagen: adminMatch.imagen || initialProducto.imagen }
+    : initialProducto;
   const disponible = isProductoDisponible(producto);
   const stock = producto.stock ?? 10;
   const activo = producto.activo !== false;

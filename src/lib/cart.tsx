@@ -1,9 +1,15 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { productos, isProductoDisponible, type Producto } from "./products";
+import { getLiveCatalogProducts, isLiveCatalogSynced, useOptionalAdminStore } from "./admin-store";
 import { toast } from "sonner";
 
 export interface CartItem {
   producto: Producto;
+  cantidad: number;
+}
+
+interface StoredCartEntry {
+  id: string;
   cantidad: number;
 }
 
@@ -25,45 +31,78 @@ const CartContext = createContext<CartContextValue | null>(null);
 
 const STORAGE_KEY = "valcheck-cart";
 
-function obtenerCatalogoCompleto(): Producto[] {
+function obtenerCatalogoDisponible(adminProds?: Producto[]): Producto[] {
+  const map = new Map<string, Producto>();
+  let deletedIds = new Set<string>();
+
   if (typeof window !== "undefined") {
     try {
       const rawDel = localStorage.getItem("valcheck_deleted_product_ids_v2");
-      const deletedIds = rawDel ? new Set<string>(JSON.parse(rawDel)) : new Set<string>();
+      if (rawDel) deletedIds = new Set<string>(JSON.parse(rawDel));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 1. Catálogo base estático
+  for (const p of productos) {
+    if (!deletedIds.has(p.id)) map.set(p.id, p);
+  }
+
+  // 2. Respaldo en localStorage
+  if (typeof window !== "undefined") {
+    try {
       const raw =
         localStorage.getItem("valcheck_catalog_products_v4") ||
         localStorage.getItem("valcheck_catalog_products");
       if (raw) {
         const parsed: Producto[] = JSON.parse(raw);
-        return parsed.filter((p) => !deletedIds.has(p.id));
+        for (const p of parsed) {
+          if (!deletedIds.has(p.id)) map.set(p.id, p);
+        }
       }
-      return productos.filter((p) => !deletedIds.has(p.id));
     } catch {
       /* ignore */
     }
   }
-  return productos;
+
+  // 3. Caché en memoria viva (incluye productos consultados directamente en /producto/$id)
+  for (const p of getLiveCatalogProducts()) {
+    if (!deletedIds.has(p.id)) map.set(p.id, p);
+  }
+
+  // 4. Estado reactivo de AdminStore (catálogo completo de Supabase, incluyendo imágenes Base64)
+  if (adminProds) {
+    for (const p of adminProds) {
+      if (!deletedIds.has(p.id)) map.set(p.id, p);
+    }
+  }
+
+  return Array.from(map.values());
 }
 
 export function CartProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>([]);
+  const adminStore = useOptionalAdminStore();
+  const adminProds = adminStore?.productos;
+
+  const [entries, setEntries] = useState<StoredCartEntry[]>([]);
+  const [cachedProducts, setCachedProducts] = useState<Record<string, Producto>>({});
   const [isOpen, setIsOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
+  // Restaurar entradas guardadas del carrito al montar en el cliente
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed: { id: string; cantidad: number }[] = JSON.parse(raw);
-        const catalogo = obtenerCatalogoCompleto();
-        setItems(
-          parsed
-            .map((p) => {
-              const producto = catalogo.find((pr) => pr.id === p.id);
-              return producto ? { producto, cantidad: p.cantidad } : null;
-            })
-            .filter((i): i is CartItem => i !== null),
-        );
+        const parsed: StoredCartEntry[] = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setEntries(
+            parsed.filter(
+              (e) => e && typeof e.id === "string" && typeof e.cantidad === "number" && e.cantidad > 0
+            )
+          );
+        }
       }
     } catch {
       /* ignore */
@@ -71,20 +110,45 @@ export function CartProvider({ children }: { children: ReactNode }) {
     setHydrated(true);
   }, []);
 
+  // Limpiar entradas de productos eliminados una vez que el catálogo remoto ya sincronizó
+  useEffect(() => {
+    if (!hydrated || !isLiveCatalogSynced()) return;
+    const catalogo = obtenerCatalogoDisponible(adminProds);
+    const validIds = new Set(catalogo.map((p) => p.id));
+    setEntries((prev) => {
+      const filtered = prev.filter((e) => validIds.has(e.id) || Boolean(cachedProducts[e.id]));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [adminProds, hydrated, cachedProducts]);
+
+  // Persistir entradas en localStorage sin borrar IDs pendientes de sincronizar con Supabase
   useEffect(() => {
     if (!hydrated) return;
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(items.map((i) => ({ id: i.producto.id, cantidad: i.cantidad }))),
-    );
-  }, [items, hydrated]);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    } catch {
+      /* ignore */
+    }
+  }, [entries, hydrated]);
+
+  // Resolver CartItem[] reactivamente combinando entradas y el catálogo actualizado
+  const items: CartItem[] = useMemo(() => {
+    const catalogo = obtenerCatalogoDisponible(adminProds);
+    const byId = new Map(catalogo.map((p) => [p.id, p]));
+    return entries
+      .map((entry) => {
+        const producto = byId.get(entry.id) ?? cachedProducts[entry.id];
+        return producto ? { producto, cantidad: entry.cantidad } : null;
+      })
+      .filter((i): i is CartItem => i !== null);
+  }, [entries, adminProds, cachedProducts]);
 
   const abrirCarrito = () => setIsOpen(true);
   const cerrarCarrito = () => setIsOpen(false);
 
   const agregar = (id: string, options?: { openCart?: boolean; notify?: boolean }) => {
-    const catalogo = obtenerCatalogoCompleto();
-    const producto = catalogo.find((p) => p.id === id) ?? productos.find((p) => p.id === id);
+    const catalogo = obtenerCatalogoDisponible(adminProds);
+    const producto = catalogo.find((p) => p.id === id) ?? cachedProducts[id];
     if (!producto) return;
 
     if (!isProductoDisponible(producto)) {
@@ -93,25 +157,26 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
 
     const maxStock = producto.stock ?? 10;
-    const currentItem = items.find((i) => i.producto.id === id);
-    if (currentItem && currentItem.cantidad >= maxStock) {
+    const currentEntry = entries.find((e) => e.id === id);
+    if (currentEntry && currentEntry.cantidad >= maxStock) {
       toast.warning(`Solo hay ${maxStock} unidades disponibles en stock.`);
       return;
     }
 
-    setItems((prev) => {
-      const existing = prev.find((i) => i.producto.id === id);
+    setCachedProducts((prev) => (prev[id] ? prev : { ...prev, [id]: producto }));
+
+    setEntries((prev) => {
+      const existing = prev.find((e) => e.id === id);
       if (existing) {
         if (existing.cantidad >= maxStock) {
           toast.warning(`Solo hay ${maxStock} unidades disponibles en stock.`);
           return prev;
         }
-        return prev.map((i) =>
-          i.producto.id === id ? { ...i, cantidad: i.cantidad + 1 } : i,
-        );
+        return prev.map((e) => (e.id === id ? { ...e, cantidad: e.cantidad + 1 } : e));
       }
-      return [...prev, { producto, cantidad: 1 }];
+      return [...prev, { id, cantidad: 1 }];
     });
+
     // Por defecto NO se abre el panel desplegable
     if (options?.openCart === true) {
       setIsOpen(true);
@@ -129,24 +194,21 @@ export function CartProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const quitar = (id: string) =>
-    setItems((prev) => prev.filter((i) => i.producto.id !== id));
+  const quitar = (id: string) => setEntries((prev) => prev.filter((e) => e.id !== id));
 
   const cambiarCantidad = (id: string, cantidad: number) => {
     if (cantidad <= 0) return quitar(id);
-    const catalogo = obtenerCatalogoCompleto();
-    const producto = catalogo.find((p) => p.id === id) ?? productos.find((p) => p.id === id);
+    const catalogo = obtenerCatalogoDisponible(adminProds);
+    const producto = catalogo.find((p) => p.id === id) ?? cachedProducts[id];
     const maxStock = producto?.stock ?? 10;
     const finalCantidad = Math.min(cantidad, maxStock);
     if (cantidad > maxStock) {
       toast.warning(`Solo hay ${maxStock} unidades disponibles en stock.`);
     }
-    setItems((prev) =>
-      prev.map((i) => (i.producto.id === id ? { ...i, cantidad: finalCantidad } : i)),
-    );
+    setEntries((prev) => prev.map((e) => (e.id === id ? { ...e, cantidad: finalCantidad } : e)));
   };
 
-  const vaciar = () => setItems([]);
+  const vaciar = () => setEntries([]);
 
   const totalUSD = items.reduce((s, i) => s + i.producto.precioUSD * i.cantidad, 0);
   const totalItems = items.reduce((s, i) => s + i.cantidad, 0);

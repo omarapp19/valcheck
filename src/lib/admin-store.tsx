@@ -174,6 +174,129 @@ const STORAGE_ORDERS_KEY = "valcheck_all_orders_v3";
 const STORAGE_PAYMENT_KEY = "valcheck_payment_settings";
 export const STORAGE_DELETED_KEY = "valcheck_deleted_product_ids_v2";
 
+const LEGACY_DEMO_PRODUCT_IDS = new Set(["prod-1", "prod-2", "prod-3", "prod-4"]);
+
+// Caché en memoria compartida entre rutas, loaders y carrito (soporta catálogos >5MB con fotos Base64)
+let liveCatalogProducts: Producto[] = productosIniciales;
+let liveCatalogSyncedFromRemote = false;
+
+export function getLiveCatalogProducts(): Producto[] {
+  return liveCatalogProducts;
+}
+
+export function isLiveCatalogSynced(): boolean {
+  return liveCatalogSyncedFromRemote;
+}
+
+export function mapSupabaseProducto(d: any): Producto {
+  return {
+    id: d.id,
+    nombre: d.nombre,
+    precioUSD: Number(d.precio_usd || d.precio || 0),
+    precio: Number(d.precio_usd || d.precio || 0),
+    precioAnterior: d.precio_anterior ? Number(d.precio_anterior) : undefined,
+    categoria: (d.categoria as Categoria) || "Anillos",
+    departamento: ((categoriasMaquillaje as readonly string[]).includes(d.categoria)
+      ? "maquillaje"
+      : "accesorios") as Departamento,
+    imagen: d.imagen,
+    imagenes: Array.isArray(d.imagenes) ? d.imagenes : undefined,
+    descripcion: d.descripcion || "",
+    stock: d.stock ?? 10,
+    activo: d.activo !== undefined && d.activo !== null ? Boolean(d.activo) : true,
+    destacado: Boolean(d.destacado),
+    calificacion: Number(d.calificacion ?? 5.0),
+    totalResenas: d.resenas_count ?? 12,
+  };
+}
+
+function saveCatalogToLocalStorage(prods: Producto[]) {
+  if (typeof window === "undefined") return;
+  try {
+    const serialized = JSON.stringify(prods);
+    if (serialized.length <= 2_500_000) {
+      localStorage.setItem(STORAGE_PRODUCTS_KEY, serialized);
+    } else {
+      // Si el catálogo supera 2.5MB por imágenes Base64, guardar en localStorage los productos con URL ligera
+      // para no saturar la cuota de 5MB del navegador (el catálogo completo vive en Supabase y en liveCatalogProducts)
+      const lightweight = prods.filter(
+        (p) => !p.imagen || !p.imagen.startsWith("data:") || p.imagen.length <= 8192
+      );
+      localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(lightweight));
+    }
+  } catch (e) {
+    try {
+      localStorage.removeItem(STORAGE_PRODUCTS_KEY);
+    } catch {
+      /* ignore */
+    }
+    console.warn("Aviso: Quota excedida en localStorage:", e);
+  }
+}
+
+/**
+ * Busca un producto por ID tanto en cliente como en SSR:
+ * 1. Caché reactiva en memoria (navegación instantánea en SPA, incluso con imágenes Base64 >5MB)
+ * 2. Consulta directa a Supabase por ID (soporta enlaces directos, F5 y SSR en Vercel)
+ * 3. Respaldo en localStorage y catálogo inicial
+ */
+export async function fetchProductoById(id: string): Promise<Producto | null> {
+  if (!id || LEGACY_DEMO_PRODUCT_IDS.has(id)) return null;
+
+  const deletedIds = getDeletedProductIds();
+  if (deletedIds.has(id)) return null;
+
+  // 1. Buscar en memoria viva si ya sincronizó o si no es uno de los 8 iniciales de respaldo
+  const inMemory = liveCatalogProducts.find((p) => p.id === id && !deletedIds.has(p.id));
+  if (inMemory && (liveCatalogSyncedFromRemote || !productosIniciales.some((pi) => pi.id === id))) {
+    return inMemory;
+  }
+
+  // 2. Buscar en localStorage en el navegador
+  if (typeof window !== "undefined") {
+    try {
+      const raw =
+        localStorage.getItem(STORAGE_PRODUCTS_KEY) ||
+        localStorage.getItem("valcheck_catalog_products");
+      if (raw) {
+        const parsed: Producto[] = JSON.parse(raw);
+        const foundLocal = parsed.find((p) => p.id === id && !deletedIds.has(p.id));
+        if (foundLocal && !productosIniciales.some((pi) => pi.id === id)) {
+          return foundLocal;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // 3. Consultar directamente en Supabase (funciona en SSR y al recargar o abrir link directo)
+  if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("productos")
+        .select("*")
+        .eq("id", id)
+        .maybeSingle();
+
+      if (!error && data) {
+        const mapped = mapSupabaseProducto(data);
+        if (!liveCatalogProducts.some((p) => p.id === mapped.id)) {
+          liveCatalogProducts = [mapped, ...liveCatalogProducts];
+        }
+        return mapped;
+      }
+    } catch (err) {
+      console.warn("Aviso al consultar producto individual en Supabase:", err);
+    }
+  }
+
+  // 4. Respaldo final en memoria o catálogo estático inicial
+  if (inMemory) return inMemory;
+  const fallbackStatic = productosIniciales.find((p) => p.id === id && !deletedIds.has(p.id));
+  return fallbackStatic ?? null;
+}
+
 export function getDeletedProductIds(): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
@@ -279,11 +402,14 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
       const storedProds = localStorage.getItem(STORAGE_PRODUCTS_KEY);
       if (storedProds) {
         const parsed: Producto[] = JSON.parse(storedProds);
-        setProductos(parsed.filter((p) => !deletedIds.has(p.id)));
+        const filtrados = parsed.filter((p) => !deletedIds.has(p.id));
+        liveCatalogProducts = filtrados;
+        setProductos(filtrados);
       } else {
         const filtrados = productosIniciales.filter((p) => !deletedIds.has(p.id));
+        liveCatalogProducts = filtrados;
         setProductos(filtrados);
-        localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(filtrados));
+        saveCatalogToLocalStorage(filtrados);
       }
 
       localStorage.removeItem("valcheck_all_orders");
@@ -363,26 +489,10 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
         .order("created_at", { ascending: false })
         .then(({ data, error }) => {
           if (!error && data) {
-            const validData = data.filter((d: any) => !["prod-1", "prod-2", "prod-3", "prod-4"].includes(d.id));
+            const validData = data.filter((d: any) => !LEGACY_DEMO_PRODUCT_IDS.has(d.id));
             const deletedIds = getDeletedProductIds();
             if (validData.length > 0) {
-              const mapped: Producto[] = validData.map((d: any) => ({
-                id: d.id,
-                nombre: d.nombre,
-                precioUSD: Number(d.precio_usd || d.precio || 0),
-                precio: Number(d.precio_usd || d.precio || 0),
-                precioAnterior: d.precio_anterior ? Number(d.precio_anterior) : undefined,
-                categoria: (d.categoria as Categoria) || "Anillos",
-                departamento: ((categoriasMaquillaje as readonly string[]).includes(d.categoria) ? "maquillaje" : "accesorios") as Departamento,
-                imagen: d.imagen,
-                imagenes: Array.isArray(d.imagenes) ? d.imagenes : undefined,
-                descripcion: d.descripcion || "",
-                stock: d.stock ?? 10,
-                activo: d.activo !== undefined && d.activo !== null ? Boolean(d.activo) : true,
-                destacado: Boolean(d.destacado),
-                calificacion: Number(d.calificacion ?? 5.0),
-                totalResenas: d.resenas_count ?? 12,
-              }));
+              const mapped: Producto[] = validData.map(mapSupabaseProducto);
               setProductos((prev) => {
                 // Conservar productos creados localmente que aún no se hayan reflejado para evitar pérdidas al recargar
                 const supabaseIds = new Set(mapped.map((m) => m.id));
@@ -391,21 +501,17 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
                 );
                 const currentDeleted = getDeletedProductIds();
                 const combinados = [...localesNoEnSupabase, ...mapped].filter((p) => !currentDeleted.has(p.id));
-                try {
-                  localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(combinados));
-                } catch {
-                  /* ignore */
-                }
+                liveCatalogProducts = combinados;
+                liveCatalogSyncedFromRemote = true;
+                saveCatalogToLocalStorage(combinados);
                 return combinados;
               });
             } else {
               const filtrados = productosIniciales.filter((p) => !deletedIds.has(p.id));
+              liveCatalogProducts = filtrados;
+              liveCatalogSyncedFromRemote = true;
               setProductos(filtrados);
-              try {
-                localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(filtrados));
-              } catch {
-                /* ignore */
-              }
+              saveCatalogToLocalStorage(filtrados);
             }
           }
         });
@@ -456,12 +562,9 @@ export function AdminStoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const persistProductos = (prods: Producto[]) => {
+    liveCatalogProducts = prods;
     setProductos(prods);
-    try {
-      localStorage.setItem(STORAGE_PRODUCTS_KEY, JSON.stringify(prods));
-    } catch (e) {
-      console.warn("Aviso: Quota excedida en localStorage:", e);
-    }
+    saveCatalogToLocalStorage(prods);
   };
 
   const persistPedidos = (ords: Order[]) => {
@@ -850,4 +953,8 @@ export function useAdminStore() {
   const ctx = useContext(AdminStoreContext);
   if (!ctx) throw new Error("useAdminStore debe usarse dentro de AdminStoreProvider");
   return ctx;
+}
+
+export function useOptionalAdminStore() {
+  return useContext(AdminStoreContext);
 }
